@@ -70,6 +70,12 @@ export const GestureController: React.FC = () => {
         }
     };
 
+    const normalizedY = useRef<number>(0.5);
+
+    const lerp = (start: number, end: number, factor: number) => {
+        return start + (end - start) * factor;
+    };
+
     const predictWebcam = (handLandmarker: HandLandmarker) => {
         // Keep requesting frames even if videoRef is missing temporarily
         requestRef.current = requestAnimationFrame(() => predictWebcam(handLandmarker));
@@ -82,8 +88,14 @@ export const GestureController: React.FC = () => {
             const result = handLandmarker.detectForVideo(videoRef.current, startTimeMs);
             if (result.landmarks && result.landmarks.length > 0) {
                 const landmarks = result.landmarks[0];
-                const y = landmarks[9].y;
-                handleScroll(y);
+                const rawY = landmarks[9].y;
+
+                // Smooth the Y coordinate
+                // Factor 0.1 provides heavy smoothing, 0.5 is more responsive. 
+                // 0.15 is a good balance for scrolling.
+                normalizedY.current = lerp(normalizedY.current, rawY, 0.15);
+
+                handleScroll(normalizedY.current);
             }
         } catch (e) {
             console.warn("MediaPipe detection error:", e);
@@ -93,17 +105,26 @@ export const GestureController: React.FC = () => {
 
     const handleScroll = (y: number) => {
         // MediaPipe Y: 0 (top) to 1 (bottom)
-        // Map: Top (< 0.4) -> Scroll Up | Bottom (> 0.6) -> Scroll Down
+        // Map: Top (< 0.35) -> Scroll Up | Bottom (> 0.65) -> Scroll Down
+        // Center zone broadened slightly for stability
 
-        const scrollSpeed = 15;
-        const currentScroll = window.scrollY;
+        const thresholdTop = 0.35;
+        const thresholdBottom = 0.65;
+        const minSpeed = 5;
+        const maxSpeed = 35; // increased max speed for dynamic range
 
-        if (y < 0.3) {
-            // Hand Up (Top of frame) -> Scroll Up
-            window.scrollTo({ top: currentScroll - scrollSpeed, behavior: 'auto' });
-        } else if (y > 0.7) {
-            // Hand Down (Bottom of frame) -> Scroll Down
-            window.scrollTo({ top: currentScroll + scrollSpeed, behavior: 'auto' });
+        if (y < thresholdTop) {
+            // Scroll Up
+            // Intensity 0 to 1 based on how close to top
+            const intensity = (thresholdTop - y) / thresholdTop;
+            // Quintic easing for more control at low speeds and punch at high speeds
+            const speed = minSpeed + (maxSpeed - minSpeed) * Math.pow(intensity, 1.5);
+            window.scrollBy({ top: -speed, behavior: 'instant' });
+        } else if (y > thresholdBottom) {
+            // Scroll Down
+            const intensity = (y - thresholdBottom) / (1 - thresholdBottom);
+            const speed = minSpeed + (maxSpeed - minSpeed) * Math.pow(intensity, 1.5);
+            window.scrollBy({ top: speed, behavior: 'instant' });
         }
     };
 
